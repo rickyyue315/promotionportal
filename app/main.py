@@ -490,9 +490,22 @@ async def shares_import(
     msg = f"已匯入到 {period}：" + "、".join(parts)
     if created:
         msg += f"；同時新增 {created} 間店舖"
+    if parsed.skipped:
+        # A meal without a mix in the file is a month without that promotion.
+        # save_shares_bulk only writes what it is given, so the month keeps
+        # whatever it already had for that meal — say which, or the page looks
+        # like it lost the old figures.
+        kept = [sc for sc in parsed.skipped if db.get_shares(period, sc)]
+        names = "、".join(parsed.skipped)
+        msg += f"；{names} 餐整欄空白或 0，已略過"
+        if kept:
+            msg += f"（該月原有的 {'、'.join(kept)} 餐佔比保持不變）"
+        else:
+            msg += "（視為這個月不做這一餐，不會當成錯誤）"
     if parsed.warnings:
         msg += "｜" + "；".join(parsed.warnings[:3])
-    return back(f"/admin/shares?period={period}", msg, "ok" if not parsed.warnings else "warn")
+    level = "warn" if (parsed.warnings or parsed.skipped) else "ok"
+    return back(f"/admin/shares?period={period}", msg, level)
 
 
 @app.get("/admin/shares/template")

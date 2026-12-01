@@ -120,6 +120,64 @@ class TestShareFileWithMoneyColumns:
         assert not any("金額" in w for w in parsed.warnings)
 
 
+class TestShareFileWithoutAMeal:
+    """A meal that is not running this month has nothing to say.
+
+    C is 非經常性, so "no Target for C" is a normal month, not a broken file.
+    Filling 0 and leaving the column blank mean the same thing and must both be
+    accepted — the import used to stop with 「C 餐沒有任何佔比資料」 and write
+    nothing at all, not even A and B.
+    """
+
+    def _book(self, rows, header=("Site", "A", "B", "C")):
+        wb = Workbook()
+        ws = wb.active
+        ws.append(list(header))
+        for row in rows:
+            ws.append(row)
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    def test_a_column_of_zeros_is_skipped_not_an_error(self):
+        data = self._book([["HB01", 60, 40, 0], ["HB02", 40, 60, 0]])
+        parsed = excel_io.parse_share_file(data)
+        assert parsed.errors == []
+        assert parsed.skipped == ["C"]
+        assert "C" not in parsed.by_scenario
+        assert parsed.by_scenario["A"]["HB01"] == pytest.approx(0.6)
+        assert parsed.by_scenario["B"]["HB02"] == pytest.approx(0.6)
+
+    def test_an_empty_column_is_skipped_the_same_way(self):
+        data = self._book([["HB01", 60, 40, None], ["HB02", 40, 60, ""]])
+        parsed = excel_io.parse_share_file(data)
+        assert parsed.errors == []
+        assert parsed.skipped == ["C"]
+
+    def test_a_file_with_no_meal_column_at_all_still_works(self):
+        data = self._book([["HB01", 60, 40], ["HB02", 40, 60]], header=("Site", "A", "B"))
+        parsed = excel_io.parse_share_file(data)
+        assert parsed.errors == []
+        assert parsed.skipped == []
+        assert set(parsed.by_scenario) == {"A", "B"}
+
+    def test_only_c_filled_and_a_b_blank_is_allowed(self):
+        # The mirror case: the rule is not "C may be missing", it is "a meal
+        # with nothing in it is not a meal". Somebody may run C alone.
+        data = self._book([["HB01", 0, 0, 100], ["HB02", 0, 0, 0]])
+        parsed = excel_io.parse_share_file(data)
+        assert parsed.errors == []
+        assert parsed.skipped == ["A", "B"]
+        assert parsed.by_scenario["C"]["HB01"] == pytest.approx(1.0)
+
+    def test_every_column_empty_is_still_an_error(self):
+        data = self._book([["HB01", 0, 0, 0], ["HB02", None, None, None]])
+        parsed = excel_io.parse_share_file(data)
+        assert parsed.errors
+        assert "沒有任何佔比" in parsed.errors[0]
+        assert parsed.by_scenario == {}
+
+
 class TestHeaderRowInPaste:
     def test_a_copied_header_is_skipped_and_reported(self):
         shares, _total, warnings, errors = excel_io.parse_share_text(

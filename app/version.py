@@ -13,10 +13,10 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-APP_VERSION = "1.24.1"
+APP_VERSION = "1.25.0"
 
 # Bump this whenever APP_VERSION changes; the README keeps the full history.
-RELEASED_AT = "2026-11-23"
+RELEASED_AT = "2026-12-01"
 
 _REPO = Path(__file__).resolve().parent.parent
 

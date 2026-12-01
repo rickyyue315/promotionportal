@@ -372,6 +372,62 @@ def test_share_import_refuses_a_month_that_is_not_a_month(client):
     assert db.list_periods() == before
 
 
+def _share_file_without_c(shop: str, a: float, b: float, c: float = 0) -> bytes:
+    """A real-world file: C filled with 0 because there is no C target."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Region", "OM", "Site", "店舖名稱", "A", "B", "C"])
+    ws.append(["HK", "", shop, shop, a, b, c])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_share_import_with_a_zeroed_meal_still_saves_the_others(client):
+    """C has no target this month — that must not cost A and B their import."""
+    from app import db
+    from urllib.parse import unquote
+
+    login(client, "adminpw", "Ricky")
+    resp = client.post(
+        "/admin/shares/import",
+        data={"period": "2028-01"},
+        files={"file": ("shares.xlsx", _share_file_without_c("HA19", 0.7, 0.3))},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    location = unquote(resp.headers["location"])
+    assert "level=error" not in location, location
+    assert "C 餐整欄空白或 0，已略過" in location
+    assert "視為這個月不做這一餐" in location
+
+    assert db.get_shares("2028-01", "A")["HA19"] == pytest.approx(0.7)
+    assert db.get_shares("2028-01", "B")["HA19"] == pytest.approx(0.3)
+    assert db.get_shares("2028-01", "C") == {}
+
+
+def test_a_zeroed_meal_keeps_the_figures_the_month_already_had(client):
+    """Skipping is not deleting: C already on file stays until it is cleared."""
+    from app import db
+    from urllib.parse import unquote
+
+    login(client, "adminpw", "Ricky")
+    db.save_shares("2028-02", "C", {"HA19": 1.0}, "tester")
+    resp = client.post(
+        "/admin/shares/import",
+        data={"period": "2028-02"},
+        files={"file": ("shares.xlsx", _share_file_without_c("HA19", 0.5, 0.5))},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    location = unquote(resp.headers["location"])
+    assert "該月原有的 C 餐佔比保持不變" in location, location
+    assert db.get_shares("2028-02", "A")["HA19"] == pytest.approx(0.5)
+    assert db.get_shares("2028-02", "C")["HA19"] == 1.0
+
+
 def _sap_stock_bytes(rows) -> bytes:
     """A miniature SAP export: the wide header set is the point of the test."""
     from openpyxl import Workbook

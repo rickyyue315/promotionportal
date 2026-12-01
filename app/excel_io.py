@@ -820,6 +820,10 @@ def parse_stock_file(data: bytes, known_shops: Optional[set] = None) -> Parsed:
 @dataclass
 class ParsedShares:
     by_scenario: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    # Meals whose column was in the file but carried nothing (blank or all 0).
+    # They are a month without that promotion, not a broken file, so they never
+    # reach by_scenario and never overwrite what the month already had.
+    skipped: List[str] = field(default_factory=list)
     names: Dict[str, str] = field(default_factory=dict)
     regions: Dict[str, str] = field(default_factory=dict)
     oms: Dict[str, str] = field(default_factory=dict)
@@ -956,14 +960,27 @@ def parse_share_file(data: bytes) -> ParsedShares:
         }
 
     out.by_scenario = by_scenario
-    for scenario, pct in by_scenario.items():
-        total = sum(pct.values())
+    # A meal that is not running this month has nothing to say. A column of
+    # zeros and an empty column mean the same thing, so neither blocks the other
+    # meals — the column is dropped here and the route reports it. C is the
+    # usual case (非經常性), but the rule is not limited to C: filling 0 is a
+    # legitimate answer and must not read as "you forgot the file".
+    for scenario in list(by_scenario):
+        pct = by_scenario[scenario]
         if not pct:
-            out.errors.append(f"{scenario} 餐沒有任何佔比資料")
-        elif abs(total - 1.0) > 0.02:
+            del by_scenario[scenario]
+            out.skipped.append(scenario)
+            continue
+        total = sum(pct.values())
+        if abs(total - 1.0) > 0.02:
             out.warnings.append(
                 f"{scenario} 餐佔比總和為 {total:.2%}，與 100% 相差較大，請確認是否正確"
             )
+
+    if not out.by_scenario:
+        out.errors.append(
+            "整份檔案沒有任何佔比：A／B／C 三欄都是空白或 0，沒有東西可以匯入"
+        )
 
     return out
 
@@ -1944,6 +1961,9 @@ def export_share_template(
     note.append(["Region／OM／店舖名稱 只作參考，匯入時 Region 與 OM 會更新到店舖主檔。"])
     note.append(["Site 是店舖代碼，不可留空；不存在的代碼會自動建立店舖。"])
     note.append(["A / B / C 三欄相加各自要等於 100%。"])
+    note.append(
+        ["某一餐這個月不做（例如 C 餐非經常性），整欄留空或全填 0 即可，匯入時會自動略過該餐。"]
+    )
     note.append(["可以填 0.125 或 12.5，系統都會當作 12.5%。"])
     note.append(
         ["也可以整欄改填金額（例如生意額 $$），系統會按該欄總額換算成百分比；"
